@@ -1,0 +1,132 @@
+"""Static configuration: card geometry, paper formats, print presets and search options.
+
+All physical sizes in this module are millimetres. Conversion to points or pixels
+happens only at the rendering edge (see ``render.py``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Final
+
+APP_NAME: Final = "Proxyfy"
+APP_VERSION: Final = "2.0"
+APP_AUTHOR: Final = "Nefpo"
+
+# --------------------------------------------------------------------------- #
+# Card geometry (official MTG card size)
+# --------------------------------------------------------------------------- #
+CARD_W_MM: Final = 63.0
+CARD_H_MM: Final = 88.0
+CARD_CORNER_RATIO: Final = 0.047  # corner radius relative to card width (~3 mm)
+
+JPG_DPI: Final = 300
+JPG_QUALITY: Final = 95  # visually lossless, roughly a third of the size of q=100
+
+
+class OutputKind(str, Enum):
+    PDF = "pdf"
+    JPG = "jpg"
+
+
+@dataclass(frozen=True, slots=True)
+class PaperFormat:
+    """A printable medium.
+
+    ``default_margin_mm`` is the non-printable border most devices for this medium
+    leave blank. Office printers cannot print the outer ~4-5 mm of a sheet;
+    photo labs print borderless, so their default is smaller.
+    """
+
+    label: str
+    width_mm: float
+    height_mm: float
+    output: OutputKind
+    default_margin_mm: float
+    note: str = ""
+
+
+PAPER_FORMATS: Final[dict[str, PaperFormat]] = {
+    p.label: p
+    for p in (
+        PaperFormat("A4", 210, 297, OutputKind.PDF, 5.0),
+        PaperFormat("A3", 297, 420, OutputKind.PDF, 5.0),
+        PaperFormat("US Letter", 215.9, 279.4, OutputKind.PDF, 5.0),
+        PaperFormat("US Legal", 215.9, 355.6, OutputKind.PDF, 5.0),
+        PaperFormat("DM Poster (20x30 cm)", 200, 300, OutputKind.PDF, 5.0),
+        PaperFormat("DM Foto (15x20 cm)", 150, 200, OutputKind.JPG, 5.0),
+        PaperFormat(
+            "Kaufland Foto (13x18 cm)",
+            127,
+            178,
+            OutputKind.JPG,
+            0.0,
+            note="Photo labs print borderless. 2x2 cards only fit with a margin under 0.4 mm.",
+        ),
+    )
+}
+DEFAULT_PAPER: Final = "A4"
+MAX_MARGIN_MM: Final = 15.0
+
+
+@dataclass(frozen=True, slots=True)
+class CutPreset:
+    label: str
+    gap_mm: float
+    hint: str
+
+
+CUT_PRESETS: Final[dict[str, CutPreset]] = {
+    p.label: p
+    for p in (
+        CutPreset("Guided Cut", 0.25, "0.25 mm hairline between cards as a cutting guide"),
+        CutPreset("Normal", 2.0, "2 mm spacing between cards"),
+        CutPreset("Single Cut", 0.0, "Cards touch, one cut per line"),
+    )
+}
+DEFAULT_CUT: Final = "Guided Cut"
+
+
+class CornerStyle(str, Enum):
+    SHARP = "Sharp"
+    ROUNDED = "Rounded"
+
+
+class PdfQuality(str, Enum):
+    LOSSLESS = "Lossless"
+    COMPACT = "Compact"
+
+
+# --------------------------------------------------------------------------- #
+# Scryfall search options
+# --------------------------------------------------------------------------- #
+LANGUAGES: Final[dict[str, str]] = {
+    "English": "en",
+    "German": "de",
+    "Japanese": "ja",
+    "French": "fr",
+    "Spanish": "es",
+    "Italian": "it",
+    "Portuguese": "pt",
+}
+
+ART_STYLES: Final[dict[str, str | None]] = {
+    "Standard": None,
+    "Extended Art": "is:extendedart",
+    "Borderless": "is:borderless",
+    "Showcase": "is:showcase",
+    "Retro": "is:retro",
+}
+FANCY_QUERY: Final = "(is:showcase OR is:borderless OR is:extendedart OR frame:extendedart)"
+
+BASIC_LANDS: Final = frozenset(
+    {"forest", "mountain", "plains", "island", "swamp", "wastes"}
+    | {f"snow-covered {b}" for b in ("forest", "mountain", "plains", "island", "swamp")}
+)
+
+# Preview grid
+PREVIEW_COLUMNS_DEFAULT: Final = 5
+PREVIEW_COLUMNS_RANGE: Final = (2, 10)
+EAGER_IMAGES: Final = 6  # first N previews load immediately, the rest lazily
+PRINTS_PAGE_SIZE: Final = 48  # prints shown per "show more" step in Change Art
