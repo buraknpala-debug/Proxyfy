@@ -1,0 +1,24 @@
+[theme]
+base = "dark"
+primaryColor = "#FCEE0A"
+backgroundColor = "#07070A"
+secondaryBackgroundColor = "#111118"
+textColor = "#ECE9DC"
+linkColor = "#00E5FF"
+borderColor = "#2A2A33"
+showWidgetBorder = true
+baseRadius = "none"
+buttonRadius = "none"
+font = "Chakra Petch:https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&display=swap"
+headingFont = "Cinzel:https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&display=swap"
+redColor = "#FF2A6D"
+blueColor = "#00E5FF"
+
+[client]
+toolbarMode = "minimal"
+
+[server]
+maxUploadSize = 25
+
+[browser]
+gatherUsageStats = false
