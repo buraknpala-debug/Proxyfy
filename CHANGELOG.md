@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.3 (December 2026)
+
+### New
+* **Live card editor.** The whole custom image editor now runs in the browser: crop,
+  zoom, art box, soft edges and colours update instantly while you drag, with no
+  server round trip and no page lag. The server is only asked once, on Apply (which
+  now sits right under the card).
+* **Art box handles.** In the Classic frame style, drag the four yellow handles to fit
+  the picture to the frame. Replaces the fine-tune sliders. "Reset art box" goes back.
+* **Soft edge modes.** Off, All edges, Left & right, or Top & bottom, with a strength
+  slider (1 to 25 % of the art box width). Same ramps in preview and print.
+* **Text and frame colours.** Colour well plus hex code (`#fcee0a` or `#fe0`) for the
+  text and for the panel rims of Borderless cards and of proxy-name titles (Full art,
+  Classic frame). "Auto" keeps white text and the card's colour.
+
+### Changed
+* The editor preview is drawn from the same layers as the print renderer (glass
+  panels, recolourable text, mana symbols), so it matches the PDF.
+* Hex colour parsing is strict; invalid input is ignored and marked red.
+
+
 ## 2.2.1 (December 2026)
 
 ### Fixed

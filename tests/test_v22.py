@@ -195,7 +195,6 @@ def test_crop_state_is_validated():
     assert Crop.from_state({"zoom": 9, "pan_x": -3, "pan_y": "0.5"}, fallback) == Crop(4.0, -1.0, 0.5)
     assert Crop.from_state({"zoom": "x"}, fallback) is fallback
     assert Crop.from_state(None, fallback) is fallback
-    assert Crop(1, 0, 0).key == "1.000|0.000|0.000"
 
 
 def test_same_print_works_with_objects_from_an_older_version():

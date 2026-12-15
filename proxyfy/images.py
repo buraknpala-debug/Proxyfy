@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 
 import requests
-from PIL import Image, ImageDraw, ImageFilter, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, UnidentifiedImageError
 
-from .config import ART_BOX, CARD_CORNER_RATIO, CUSTOM_MAX_SOURCE_PX, CornerStyle
+from .config import ART_BOX, CARD_CORNER_RATIO, CUSTOM_MAX_SOURCE_PX, BlendMode, CornerStyle
 from .models import CustomArt
 from .scryfall import TIMEOUT, http_session
 
@@ -158,26 +158,39 @@ def suggest_crop(image: bytes, ratio: float) -> tuple[float, float]:
     return (pan, 0.0) if w / h > ratio else (0.0, pan)
 
 
-def _soft_mask(size: tuple[int, int]) -> Image.Image:
-    """Rounded window whose edges fade out over ~3% of its width."""
+def blend_mask(size: tuple[int, int], mode: BlendMode, width: float) -> Image.Image | None:
+    """Alpha mask that fades the picture out towards the chosen edges.
+
+    Linear ramps of ``width`` x box width on each blended side, multiplied
+    together, so corners are soft as well. The browser editor uses the same
+    ramps (CSS gradients), so the preview matches the print."""
+    if mode is BlendMode.OFF or width <= 0:
+        return None
     w, h = size
-    feather = max(2, round(min(w, h) * 0.03))
-    mask = Image.new("L", size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (feather, feather, w - 1 - feather, h - 1 - feather), radius=round(w * 0.04), fill=255
-    )
-    return mask.filter(ImageFilter.GaussianBlur(feather / 1.6))
+    feather = max(1.0, width * w)
+
+    def ramp(length: int, active: bool) -> Image.Image:
+        values = bytes(
+            255 if not active else round(255 * min(1.0, (i + 0.5) / feather, (length - i - 0.5) / feather))
+            for i in range(length)
+        )
+        return Image.frombytes("L", (length, 1), values)
+
+    horizontal = ramp(w, mode in (BlendMode.ALL, BlendMode.SIDES)).resize((w, h), Image.Resampling.NEAREST)
+    vertical = ramp(h, mode in (BlendMode.ALL, BlendMode.TOP_BOTTOM))
+    vertical = vertical.transpose(Image.Transpose.ROTATE_270).resize((w, h), Image.Resampling.NEAREST)
+    return ImageChops.multiply(horizontal, vertical)
 
 
 def paste_into_art_box(custom: CustomArt, card: Image.Image) -> Image.Image:
     """Classic frame: the upload replaces the illustration of ``card`` (RGBA),
     keeping frame, text and the transparent rounded corners. With ``blend``
-    the picture's edges and corners fade softly into the printed frame."""
+    the chosen edges (and corners) fade softly into the printed frame."""
     out = card.convert("RGBA")
     w, h = out.size
     left, top, right, bottom = custom.box or ART_BOX
     box = (round(left * w), round(top * h), round(right * w), round(bottom * h))
     size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
     art = fit_art(custom, size)
-    out.paste(art, box[:2], _soft_mask(size) if custom.blend else None)
+    out.paste(art, box[:2], blend_mask(size, custom.blend, custom.blend_width))
     return out

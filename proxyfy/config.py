@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Final
 
 APP_NAME: Final = "Proxyfy"
-APP_VERSION: Final = "2.2.1"
+APP_VERSION: Final = "2.3"
 APP_AUTHOR: Final = "Nefpo"
 
 # --------------------------------------------------------------------------- #
@@ -125,6 +125,19 @@ ART_MODE_CAPTIONS: Final[dict[ArtMode, str]] = {
     ArtMode.FULL_ART: "Only your image, no text",
     ArtMode.ART_BOX: "Keeps the original frame, your image replaces the illustration",
 }
+
+
+class BlendMode(str, Enum):
+    """Which edges of the picture fade into the printed frame (classic frame)."""
+
+    OFF = "Off"
+    ALL = "All edges"
+    SIDES = "Left & right"
+    TOP_BOTTOM = "Top & bottom"
+
+
+BLEND_WIDTH_DEFAULT: Final = 0.06  # fade length as a fraction of the art box width
+BLEND_WIDTH_MAX: Final = 0.25
 
 # Illustration area of the modern (M15) card frame as fractions of the card
 # image: (left, top, right, bottom). Measured on Scryfall's 745x1040 PNGs.

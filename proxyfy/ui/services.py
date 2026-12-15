@@ -10,15 +10,15 @@ from typing import Any
 
 import requests
 import streamlit as st
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageDraw
 
 from .. import scryfall
-from ..cardframe import Naming, draw_name_plate, render_borderless
-from ..compose import PROXY_FOOTER, compose_face
-from ..config import ART_BOX, ArtMode
+from ..cardframe import Naming
+from ..compose import compose_face
+from ..config import ArtMode
 from ..images import decode, download, suggest_crop
 from ..models import CardFace, CustomArt, DeckCard, DeckEntry, Printing
-from .cropper import Crop
+from .cropper import Crop, editor_scene
 
 SIX_HOURS = 6 * 60 * 60
 
@@ -114,31 +114,14 @@ def tile_preview(card: DeckCard) -> str | None:
 
 
 @st.cache_data(max_entries=64, show_spinner=False)
-def live_layers(
-    key: str, _face: CardFace, mode: ArtMode, _naming: Naming | None, _box: tuple[float, ...] | None
-) -> str:
-    """PNG data URI of everything drawn *over* the user's picture, for the live
-    crop editor: glass panels and text (borderless), the title (full art with a
-    proxy name) or the card with its art box cut out (classic frame)."""
+def live_scene(key: str, _face: CardFace, mode: ArtMode, _naming: Naming | None) -> dict[str, Any]:
+    """Everything the browser editor draws around the user's picture, cached by
+    ``key`` (print, style, proxy name): the scan for the classic frame and the
+    recolourable frame layers. Colours, crop, art box and soft edges are then
+    changed in the browser without asking the server again."""
     size = DIALOG_SIZE
-    naming = _naming or Naming(_face.title)
-    clear = Image.new("RGBA", size, (0, 0, 0, 0))
-    if mode is ArtMode.BORDERLESS:
-        layer = render_borderless(clear, _face, naming, footer=PROXY_FOOTER)
-    elif mode is ArtMode.FULL_ART:
-        layer = render_borderless(clear, _face, naming, with_text=False) if _naming else clear
-    else:
-        layer = _base_image(_face, size)
-        if _naming:
-            layer = draw_name_plate(layer, _face, _naming)
-        w, h = size
-        left, top, right, bottom = _box or ART_BOX
-        hole = Image.new("L", size, 255)
-        ImageDraw.Draw(hole).rectangle((left * w, top * h, right * w - 1, bottom * h - 1), fill=0)
-        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), hole))
-    buf = BytesIO()
-    layer.save(buf, "PNG")
-    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    scan = _jpeg(_base_image(_face, size)) if mode is ArtMode.ART_BOX else None
+    return editor_scene(_face, mode, _naming, size, scan)
 
 
 @st.cache_data(max_entries=16, show_spinner=False)

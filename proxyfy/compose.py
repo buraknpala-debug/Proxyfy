@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PIL import Image
 
-from .cardframe import Naming, draw_name_plate, render_borderless
+from .cardframe import FrameColours, Naming, draw_name_plate, render_borderless
 from .config import CUSTOM_FULL_ART_PX, ArtMode
 from .images import fit_art, paste_into_art_box
 from .models import CardFace, CustomArt
@@ -33,11 +33,19 @@ def compose_face(
         if base is None:
             raise ValueError("this style needs the card image")
         card = paste_into_art_box(custom, base) if custom else base.convert("RGBA")
-        return draw_name_plate(card, face, naming) if proxy and naming else card
+        return draw_name_plate(card, face, naming, colours_for(face, custom)) if proxy and naming else card
 
     target = size or (base.size if base is not None else CUSTOM_FULL_ART_PX)
     art = fit_art(custom, target)
     naming = naming or Naming(face.title)
+    colours = colours_for(face, custom)
     if custom.mode is ArtMode.FULL_ART:
-        return render_borderless(art, face, naming, with_text=False) if proxy else art.convert("RGBA")
-    return render_borderless(art, face, naming, footer=PROXY_FOOTER)
+        return render_borderless(art, face, naming, with_text=False, colours=colours) if proxy else art.convert("RGBA")
+    return render_borderless(art, face, naming, footer=PROXY_FOOTER, colours=colours)
+
+
+def colours_for(face: CardFace, custom: CustomArt | None) -> FrameColours:
+    """The user's text and frame colours, falling back to automatic ones."""
+    if custom is None:
+        return FrameColours.resolve(face)
+    return FrameColours.resolve(face, custom.text_colour, custom.frame_colour)

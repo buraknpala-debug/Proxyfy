@@ -7,7 +7,7 @@ from PIL import Image
 
 from proxyfy import scryfall
 from proxyfy.compose import compose_face
-from proxyfy.config import ART_BOX, CARD_H_MM, CARD_W_MM, PAPER_FORMATS, ArtMode, CornerStyle, GuideStyle
+from proxyfy.config import ART_BOX, CARD_H_MM, CARD_W_MM, PAPER_FORMATS, ArtMode, BlendMode, CornerStyle, GuideStyle
 from proxyfy.images import crop_to_ratio, normalise_upload, paste_into_art_box
 from proxyfy.layout import compute_layout
 from proxyfy.models import CardFace, CustomArt, DeckCard, Printing, card_group, token_ids_from_scryfall
@@ -66,7 +66,7 @@ def test_crop_to_ratio(pan, expected_left):
     assert crop_to_ratio(img, 1.2, 2.0, 0, 0).size == (300, 250)
 
 
-@pytest.mark.parametrize("blend", [False, True])
+@pytest.mark.parametrize("blend", [BlendMode.OFF, BlendMode.ALL])
 def test_classic_frame_keeps_frame_and_corners(blend):
     base = Image.open(BytesIO(_png((40, 120, 40)))).convert("RGBA")
     custom = CustomArt(normalise_upload(_jpeg(BLUE)), ArtMode.ART_BOX, blend=blend)
@@ -77,7 +77,7 @@ def test_classic_frame_keeps_frame_and_corners(blend):
     assert out.getpixel((w // 2, round(0.9 * h)))[:3] == (40, 120, 40)  # text box untouched
     assert out.getpixel((0, 0))[3] == 0  # rounded corner stays transparent
     corner = out.getpixel((round(left * w) + 1, round(top * h) + 1))[:3]
-    if blend:  # soft corner: the old art still shows through
+    if blend is not BlendMode.OFF:  # soft corner: the old art still shows through
         assert corner == pytest.approx((40, 120, 40), abs=20)
     else:
         assert corner == pytest.approx(BLUE, abs=6)

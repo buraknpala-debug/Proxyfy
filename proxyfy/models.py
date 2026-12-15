@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
-from .config import ArtMode
+from .config import BLEND_WIDTH_DEFAULT, ArtMode, BlendMode
 
 # Display order of card groups in the preview (lands last, like a real decklist).
 GROUP_ORDER: tuple[str, ...] = (
@@ -153,7 +153,10 @@ class CustomArt:
     pan_x: float = 0.0
     pan_y: float = 0.0
     box: tuple[float, float, float, float] | None = None  # art area (l, t, r, b) as card fractions
-    blend: bool = True  # classic frame: soft edges and corners into the printed frame
+    blend: BlendMode = BlendMode.ALL  # classic frame: which edges fade into the printed frame
+    blend_width: float = BLEND_WIDTH_DEFAULT  # fade length, fraction of the art box width
+    text_colour: str = ""  # "#rrggbb"; empty = automatic (borderless and full art)
+    frame_colour: str = ""
     digest: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
@@ -164,7 +167,8 @@ class CustomArt:
         """Identifies the rendered result: same key, same pixels."""
         box = ",".join(f"{v:.3f}" for v in self.box) if self.box else "-"
         crop = f"{self.zoom:.3f}|{self.pan_x:.3f}|{self.pan_y:.3f}"
-        return f"{self.digest}|{self.mode.name}|{crop}|{box}|{int(self.blend)}"
+        look = f"{self.blend.name}:{self.blend_width:.3f}|{self.text_colour}|{self.frame_colour}"
+        return f"{self.digest}|{self.mode.name}|{crop}|{box}|{look}"
 
     @property
     def needs_frame(self) -> bool:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from html import escape
 
 import streamlit as st
@@ -46,18 +47,14 @@ from ..render import CutGuides, PrintJob, render_jpg, render_pdf
 from ..scryfall import ScryfallError, SearchPrefs
 from ..tokens import needed_tokens, set_token_counts
 from . import components as ui
-from .cropper import Crop, crop_editor
+from .cropper import Edit, card_editor
 from .services import (
-    DIALOG_SIZE,
     auto_crop,
     cached_download,
-    card_preview,
-    data_uri,
     fetch_deck,
     fetch_prints,
     fetch_tokens,
-    live_layers,
-    preview_key,
+    live_scene,
     source_preview,
     tile_preview,
 )
@@ -369,17 +366,9 @@ def default_art_box(is_token: bool) -> tuple[float, float, float, float]:
 FULL_CARD = (0.0, 0.0, 1.0, 1.0)
 
 
-def committed_crop(key: str, fallback: Crop) -> Crop:
-    """The crop the editor reported last (before it is drawn in this run)."""
-    value = st.session_state.get(key)
-    try:
-        return Crop.from_state(value["crop"], fallback) if value is not None else fallback
-    except (KeyError, TypeError):
-        return fallback
-
-
 def custom_panel(state: AppState, deck: list[DeckCard], card: DeckCard, restyle: int) -> None:
-    """Self-proxy: upload an image, pick a style, drag and zoom it into place."""
+    """Self-proxy: upload an image, pick a style, then adjust everything live
+    in the browser editor and apply it."""
     uid = card.uid
     upload = st.file_uploader(
         "Upload your image",
@@ -410,74 +399,41 @@ def custom_panel(state: AppState, deck: list[DeckCard], card: DeckCard, restyle:
     )
     if not face.supports_classic_frame:
         st.caption("This frame places its art differently, so Classic frame is off. Borderless works for every card.")
-    blend = True
-    box = FULL_CARD
-    if mode is ArtMode.ART_BOX:
-        box = art_box_controls(uid, card)
-        blend = st.toggle(
-            "Blend edges",
-            value=card.custom.blend if card.custom else True,
-            key=f"cblend_{uid}",
-            help="Softens the picture's edges and corners so it melts into the frame.",
-        )
+    if mode is ArtMode.FULL_ART and not card.proxy_name:
+        st.caption("Full art is the pure picture. Give the card a proxy name above to add a title in your colours.")
 
-    probe = CustomArt(image, mode)
-    previous = card.custom if card.custom and card.custom.digest == probe.digest and card.custom.mode is mode else None
-    ratio = (box[2] - box[0]) * CARD_W_MM / ((box[3] - box[1]) * CARD_H_MM)
-    auto = auto_crop(probe.digest, image, round(ratio, 3))
-    start = Crop(previous.zoom, previous.pan_x, previous.pan_y) if previous else auto
+    digest = CustomArt(image, mode).digest
+    default_box = default_art_box(card.is_token)
+    previous = card.custom if card.custom and card.custom.digest == digest else None
+    box = previous.box if previous and previous.box else default_box
+    window = box if mode is ArtMode.ART_BOX else FULL_CARD
+    ratio = (window[2] - window[0]) * CARD_W_MM / ((window[3] - window[1]) * CARD_H_MM)
+    auto = auto_crop(digest, image, round(ratio, 3))
+    start = Edit.start(previous, auto, box)
+    if previous is not None and previous.mode is not mode:  # other window shape: keep colours, fresh crop
+        start = replace(start, crop=auto)
 
     naming = Naming(card.name, card.proxy_name) if card.proxy_name else None
-    art_box = box if mode is ArtMode.ART_BOX else None
-    editor_key = f"crop_{uid}_{probe.digest}_{mode.name}_{'_'.join(f'{v:.3f}' for v in box)}"
-    crop = committed_crop(editor_key, start)
-    draft = CustomArt(image, mode, crop.zoom, crop.pan_x, crop.pan_y, art_box, blend)
-    result = card_preview(preview_key(face, draft, naming), face, draft, naming, DIALOG_SIZE)
-    layer_key = f"{face.print_url}|{mode.name}|{card.proxy_name}|{art_box}"
-    crop = crop_editor(
-        key=editor_key,
-        image=source_preview(probe.digest, image),
-        layer=live_layers(layer_key, face, mode, naming, art_box),
-        box=box,
+    copies = "copy" if restyle == 1 else "copies"
+    edit = card_editor(
+        key=f"editor_{uid}_{digest}_{mode.name}",
+        image=source_preview(digest, image),
+        scene=live_scene(f"{face.print_url}|{mode.name}|{card.proxy_name}", face, mode, naming),
+        mode=mode,
         start=start,
         auto=auto,
-        result=data_uri(result),
-        result_for=crop.key,
+        default_box=default_box,
+        apply_label=f"Apply to {restyle} {copies}",
     )
-    draft = CustomArt(image, mode, crop.zoom, crop.pan_x, crop.pan_y, art_box, blend)
-
-    apply_col, remove_col = st.columns(2)
-    copies = "copy" if restyle == 1 else "copies"
-    if apply_col.button(f"Apply to {restyle} {copies}", type="primary", icon=":material/check:", width="stretch"):
+    if edit is not None:
         state.custom_mode = mode
-        if apply_custom(deck, uid, draft, restyle):
+        if apply_custom(deck, uid, edit.custom(image, mode), restyle):
             close_editor()
         st.rerun()
-    if card.custom and remove_col.button("Remove custom image", icon=":material/undo:", width="stretch"):
+    if card.custom and st.button("Remove custom image", icon=":material/undo:", width="stretch"):
         apply_custom(deck, uid, None, restyle)
         close_editor()
         st.rerun()
-
-
-def art_box_controls(uid: str, card: DeckCard) -> tuple[float, float, float, float]:
-    """Optional fine-tuning of where the illustration sits on the frame."""
-    current = card.custom.box if card.custom and card.custom.box else None
-    box = current or default_art_box(card.is_token)
-    with st.expander("Fine-tune art box"):
-        st.caption("For showcase, retro or token frames whose illustration sits a little elsewhere.")
-        top, bottom = st.slider(
-            "Top and bottom edge (% of card height)",
-            0.0,
-            100.0,
-            value=(round(box[1] * 100, 1), round(box[3] * 100, 1)),
-            step=0.5,
-            key=f"cbox_{uid}",
-        )
-        side = st.slider(
-            "Side inset (% of card width)", 0.0, 20.0, value=round(box[0] * 100, 1), step=0.5, key=f"cside_{uid}"
-        )
-    bottom = min(100.0, max(bottom, top + 5))  # keep a usable area even if both handles meet
-    return side / 100, top / 100, 1 - side / 100, bottom / 100
 
 
 # --------------------------------------------------------------------------- #

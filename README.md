@@ -1,4 +1,4 @@
-# Proxyfy 2.2.1
+# Proxyfy 2.3
 
 Print-ready Magic: The Gathering proxies from a decklist. Streamlit app.
 
@@ -31,7 +31,7 @@ proxyfy/
   render.py             PDF and 300 DPI JPG output, fully in memory
   ui/
     app.py              the page: 01 Decklist, 02 Preview, 03 Print, Change Art dialog
-    cropper.py          live crop editor (Streamlit v2 component, static/cropper.js + .css)
+    cropper.py          live card editor (Streamlit v2 component, static/cropper.js + .css)
     components.py       escaped HTML building blocks (tiles, sheet preview)
     services.py         cached network calls
     state.py            typed session state and deck mutations
@@ -63,13 +63,23 @@ In the Change Art dialog, the *Custom image* tab takes a PNG, JPG or WebP (up to
   spells, lands, planeswalkers, sagas, battles, split, adventure and double-faced
   cards, tokens.
 * **Full art**: only your picture (plus the title if the card has a proxy name).
-* **Classic frame**: keeps the printed frame and replaces the illustration. "Blend
-  edges" fades the picture softly into the frame. Only offered for frames with the
-  standard art box (not planeswalkers, sagas, split cards or battles).
+* **Classic frame**: keeps the printed frame and replaces the illustration. Only
+  offered for frames with the standard art box (not planeswalkers, sagas, split cards
+  or battles).
 
-Positioning happens in the browser: drag to move, scroll, pinch or use −/+ to zoom,
-"Auto" (or double-click) returns to the suggested crop, which keeps the busiest part
-of the picture in view. While idle the editor shows the exact finished card.
+Everything is adjusted live in the browser and only sent to the server on Apply:
+
+* Drag to move, scroll, pinch or use −/+ to zoom. "Auto" (or double-click) returns
+  to the suggested crop, which keeps the busiest part of the picture in view.
+* Classic frame: drag the yellow handles to fit the art box; *Soft edges* fades the
+  picture into the frame on all edges, only left & right, only top & bottom, or off,
+  with a strength slider.
+* Borderless, and Full art or Classic frame with a proxy name: pick the text colour
+  and the frame (panel rim) colour with a colour well or a hex code; *Auto* uses
+  white text and the card's colour.
+
+The editor draws the same layers as the print renderer (glass panels, recoloured
+text, soft-edge ramps), so the preview matches the PDF.
 
 ## Proxy names
 
