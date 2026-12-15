@@ -1,4 +1,4 @@
-# Proxyfy 2.1
+# Proxyfy 2.2
 
 Print-ready Magic: The Gathering proxies from a decklist. Streamlit app.
 
@@ -22,17 +22,21 @@ proxyfy/
   models.py             DeckEntry, DeckCard, Printing, CardFace, card groups
   decklist.py           decklist parser (Arena, MTGO, Moxfield, Archidekt)
   scryfall.py           API client: session, retries, rate limit, pagination, cascade search
-  images.py             parallel downloads, corner handling, custom art (uploads, crop, art box)
+  images.py             parallel downloads, corner handling, uploads (crop, auto crop, art box blend)
+  cardframe.py          drawn card frames: borderless layout, mana symbols, rules text, proxy name plate
+  compose.py            final pixels of a face: scan + custom art + proxy name
+  assets/               bundled fonts (OFL, see assets/fonts/NOTICE.md) and the mana glyph map
   layout.py             sheet geometry: printer-safe border, centring, cut lines, edge markers
   tokens.py             which tokens a deck creates, setting token counts
   render.py             PDF and 300 DPI JPG output, fully in memory
   ui/
     app.py              the page: 01 Decklist, 02 Preview, 03 Print, Change Art dialog
+    cropper.py          live crop editor (Streamlit v2 component, static/cropper.js + .css)
     components.py       escaped HTML building blocks (tiles, sheet preview)
     services.py         cached network calls
     state.py            typed session state and deck mutations
     theme.py            cyberpunk CSS
-tests/                  offline tests (pytest): test_core.py, test_v21.py
+tests/                  offline tests (pytest): test_core.py, test_v21.py, test_v22.py
 ```
 
 ## Print layout
@@ -53,14 +57,26 @@ only fit with less than 0.4 mm to spare.
 In the Change Art dialog, the *Custom image* tab takes a PNG, JPG or WebP (up to
 25 MB, phone photos are turned upright). Proxy styles:
 
-* **Art box**: keeps the card's frame and text, the picture replaces the illustration.
-* **Extended art box**: same, but the picture runs to the side borders.
-* **Full art**: the picture is the whole card.
+* **Borderless** (default): your picture runs edge to edge; name, mana cost, type
+  line, rules text and power/toughness (or loyalty/defense) are drawn from the
+  Scryfall data on frosted glass panels on top. Works for every card type: creatures,
+  spells, lands, planeswalkers, sagas, battles, split, adventure and double-faced
+  cards, tokens.
+* **Full art**: only your picture (plus the title if the card has a proxy name).
+* **Classic frame**: keeps the printed frame and replaces the illustration. "Blend
+  edges" fades the picture softly into the frame. Only offered for frames with the
+  standard art box (not planeswalkers, sagas, split cards or battles).
 
-Zoom and position sliders pick the crop; "Fine-tune art box" moves the art area for
-showcase, retro or token frames. Works for tokens too. Custom images live in the
-browser session (they are gone after a reload). On double-faced cards the front face
-gets the image.
+Positioning happens in the browser: drag to move, scroll, pinch or use −/+ to zoom,
+"Auto" (or double-click) returns to the suggested crop, which keeps the busiest part
+of the picture in view. While idle the editor shows the exact finished card.
+
+## Proxy names
+
+"Proxy name" in the Change Art dialog prints your own title on the card, with the
+real name in brackets on a small panel below it. On Scryfall images the title bar is
+covered by a glass plate; on sideways cards (split, battle) the name sits in a
+banner on the top border. Names are cut to 40 characters and shrink to fit.
 
 ## Tokens
 

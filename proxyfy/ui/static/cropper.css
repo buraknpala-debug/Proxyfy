@@ -1,0 +1,21 @@
+.pfx-cropper { display: flex; flex-direction: column; align-items: center; gap: 10px; user-select: none; }
+.card {
+  position: relative; width: min(100%, 380px); aspect-ratio: 63 / 88; overflow: hidden;
+  border-radius: 4.7% / 3.4%; background: #15151b; cursor: grab; touch-action: none;
+  box-shadow: 0 0 0 1px var(--st-primary-color, #FCEE0A), 0 10px 30px rgba(0, 0, 0, .55);
+}
+.card:active { cursor: grabbing; }
+.win { position: absolute; overflow: hidden; }
+.src { position: absolute; left: 0; top: 0; max-width: none; transform-origin: 0 0; will-change: transform; pointer-events: none; }
+.layer, .result { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.result { opacity: 0; transition: opacity .15s ease; }
+.result.show { opacity: 1; }
+.bar { display: flex; align-items: center; gap: 8px; width: min(100%, 380px); }
+.bar input { flex: 1; accent-color: var(--st-primary-color, #FCEE0A); height: 28px; }
+.bar button {
+  min-width: 40px; height: 40px; padding: 0 12px; border: 1px solid var(--st-border-color, #2A2A33);
+  background: transparent; color: var(--st-text-color, #ECE9DC); font: inherit; font-size: 1.1rem; cursor: pointer;
+}
+.bar button:hover { border-color: var(--st-primary-color, #FCEE0A); color: var(--st-primary-color, #FCEE0A); }
+.bar .auto { font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; }
+.hint { font-size: .78rem; color: #8C8A80; text-align: center; }

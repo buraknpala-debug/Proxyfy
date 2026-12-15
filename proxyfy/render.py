@@ -17,6 +17,8 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
+from .cardframe import Naming
+from .compose import compose_face
 from .config import (
     CARD_H_MM,
     CARD_W_MM,
@@ -28,9 +30,9 @@ from .config import (
     GuideStyle,
     PdfQuality,
 )
-from .images import FetchFn, apply_custom_art, decode, download, download_many, prepare_card
+from .images import FetchFn, decode, download, download_many, prepare_card
 from .layout import SheetLayout
-from .models import CustomArt, DeckCard
+from .models import CardFace, CustomArt, DeckCard
 
 ProgressFn = Callable[[float, str], None]
 
@@ -71,11 +73,17 @@ class PrintJob:
 class Placement:
     """One card face on the sheet. ``key`` identifies the final pixels (so every
     distinct image is prepared and embedded once), ``url`` is the Scryfall image
-    it needs (None for a full-art upload)."""
+    it needs (None when the card is drawn entirely from an upload)."""
 
     key: str
     url: str | None
+    face: CardFace
     custom: CustomArt | None = None
+    naming: Naming | None = None
+
+    @property
+    def is_plain(self) -> bool:
+        return self.custom is None and self.naming is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,18 +102,17 @@ class RenderResult:
 
 def placements(cards: Iterable[DeckCard]) -> list[Placement]:
     """Placements in sheet order: every copy of a card, all faces side by side.
-    A custom image replaces the front face only."""
+    Custom art and the proxy name go on the front face only."""
     out: list[Placement] = []
     for card in cards:
-        for _ in range(card.count):
-            for i, face in enumerate(card.faces):
-                custom = card.custom if i == 0 else None
-                if custom is None:
-                    out.append(Placement(face.print_url, face.print_url))
-                elif custom.needs_frame:
-                    out.append(Placement(f"custom:{custom.key}:{face.print_url}", face.print_url, custom))
-                else:
-                    out.append(Placement(f"custom:{custom.key}", None, custom))
+        faces: list[Placement] = []
+        for i, face in enumerate(card.faces):
+            custom = card.custom if i == 0 else None
+            naming = Naming(card.name, card.proxy_name) if i == 0 and card.proxy_name else None
+            url = face.print_url if custom is None or custom.needs_frame else None
+            key = "|".join((face.print_url, custom.key if custom else "", naming.proxy_name if naming else ""))
+            faces.append(Placement(key, url, face, custom, naming))
+        out += faces * card.count
     return out
 
 
@@ -123,10 +130,9 @@ def _load_images(
     for p in order:
         if p.key in images or (p.url and p.url not in raw):
             continue  # already prepared, or its download failed
-        card = decode(raw[p.url]) if p.url else None
-        if p.custom is not None:
-            card = apply_custom_art(p.custom, card)
-        assert card is not None  # a placement without url always carries full-art custom art
+        base = decode(raw[p.url]) if p.url else None
+        card = base if p.is_plain else compose_face(p.face, base, p.custom, p.naming)
+        assert card is not None  # a placement without url is always drawn from its upload
         images[p.key] = prepare_card(card, job.corners)
     return [p.key for p in order if p.key in images], images, failed
 

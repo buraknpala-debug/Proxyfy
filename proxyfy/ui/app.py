@@ -7,13 +7,15 @@ from html import escape
 import streamlit as st
 from streamlit.runtime.uploaded_file_manager import UploadedFile
 
+from ..cardframe import Naming
 from ..config import (
     APP_AUTHOR,
     APP_NAME,
-    ART_BOXES,
+    ART_BOX,
     ART_MODE_CAPTIONS,
     ART_STYLES,
-    CUSTOM_ZOOM_RANGE,
+    CARD_H_MM,
+    CARD_W_MM,
     CUT_PRESETS,
     DEFAULT_CUT,
     DEFAULT_PAPER,
@@ -43,8 +45,31 @@ from ..render import CutGuides, PrintJob, render_jpg, render_pdf
 from ..scryfall import ScryfallError, SearchPrefs
 from ..tokens import needed_tokens, set_token_counts
 from . import components as ui
-from .services import cached_download, custom_preview, data_uri, fetch_deck, fetch_prints, fetch_tokens
-from .state import AppState, app_state, apply_custom, apply_print, deck_signature, find_card
+from .cropper import Crop, crop_editor
+from .services import (
+    DIALOG_SIZE,
+    auto_crop,
+    cached_download,
+    card_preview,
+    data_uri,
+    fetch_deck,
+    fetch_prints,
+    fetch_tokens,
+    live_layers,
+    preview_key,
+    source_preview,
+    tile_preview,
+)
+from .state import (
+    PROXY_NAME_MAX,
+    AppState,
+    app_state,
+    apply_custom,
+    apply_print,
+    deck_signature,
+    find_card,
+    set_proxy_name,
+)
 from .theme import BASE_CSS, grid_css
 
 DECK_PLACEHOLDER = """4 Lightning Bolt
@@ -150,13 +175,6 @@ def close_tokens() -> None:
     app_state().tokens_open = False
 
 
-def tile_image(card: DeckCard) -> str | None:
-    """Data URI of the custom art preview, or None for the Scryfall image."""
-    if card.custom is None:
-        return None
-    return data_uri(custom_preview(card.faces[0].preview_url, card.custom.key, card.custom))
-
-
 def preview_section(state: AppState, deck: list[DeckCard]) -> None:
     total = sum(c.count for c in deck)
     html(ui.step(2, "Preview", f"{total} cards · {len(deck)} unique"))
@@ -205,8 +223,8 @@ def preview_section(state: AppState, deck: list[DeckCard]) -> None:
                             faces=len(card.faces),
                             caption=card.print_label,
                             eager=shown < EAGER_IMAGES,
-                            src=tile_image(card),
-                            badge="Custom" if card.custom else "",
+                            src=tile_preview(card),
+                            badge="Custom" if card.custom else "Renamed" if card.proxy_name else "",
                         )
                     )
                     st.button(
@@ -223,6 +241,10 @@ def preview_section(state: AppState, deck: list[DeckCard]) -> None:
 # --------------------------------------------------------------------------- #
 # Change Art dialog: opens on top of the grid, so the page never scrolls away
 # --------------------------------------------------------------------------- #
+def rename_card(uid: str, key: str) -> None:
+    set_proxy_name(app_state().deck or [], uid, st.session_state[key])
+
+
 def set_count(uid: str, key: str) -> None:
     deck = app_state().deck or []
     if card := find_card(deck, uid):
@@ -258,6 +280,18 @@ def art_dialog(uid: str) -> None:
         deck.remove(card)
         close_editor()
         st.rerun()
+
+    name_key = f"pname_{uid}"
+    st.text_input(
+        "Proxy name",
+        value=card.proxy_name,
+        key=name_key,
+        max_chars=PROXY_NAME_MAX,
+        placeholder=card.name,
+        help="Printed as the card title, with the real name in brackets below it. Leave empty to keep the real name.",
+        on_change=rename_card,
+        args=(uid, name_key),
+    )
 
     prints_tab, custom_tab = st.tabs(["Scryfall prints", "Custom image"])
     with prints_tab:
@@ -324,13 +358,25 @@ def uploaded_image(state: AppState, uid: str, upload: UploadedFile | None) -> by
     return image
 
 
-def default_art_box(mode: ArtMode, is_token: bool) -> tuple[float, float, float, float]:
-    left, top, right, bottom = ART_BOXES[mode]
+def default_art_box(is_token: bool) -> tuple[float, float, float, float]:
+    left, top, right, bottom = ART_BOX
     return left, top, right, TOKEN_ART_BOTTOM if is_token else bottom
 
 
+FULL_CARD = (0.0, 0.0, 1.0, 1.0)
+
+
+def committed_crop(key: str, fallback: Crop) -> Crop:
+    """The crop the editor reported last (before it is drawn in this run)."""
+    value = st.session_state.get(key)
+    try:
+        return Crop.from_state(value["crop"], fallback) if value is not None else fallback
+    except (KeyError, TypeError):
+        return fallback
+
+
 def custom_panel(state: AppState, deck: list[DeckCard], card: DeckCard, restyle: int) -> None:
-    """Self-proxy: upload an image and choose how it goes on the card."""
+    """Self-proxy: upload an image, pick a style, drag and zoom it into place."""
     uid = card.uid
     upload = st.file_uploader(
         "Upload your image",
@@ -341,34 +387,61 @@ def custom_panel(state: AppState, deck: list[DeckCard], card: DeckCard, restyle:
     image = uploaded_image(state, uid, upload) or (card.custom.image if card.custom else None)
     if image is None:
         st.caption(
-            "Make your own proxy: keep this card's frame and text and swap in your art, "
-            "or turn your picture into a full-art card."
+            "Make your own proxy: your picture as a borderless card with the card text on top, "
+            "as a pure full-art card, or inside the original frame."
         )
         return
 
-    current = card.custom or CustomArt(image, state.custom_mode)
-    modes = list(ArtMode)
+    face = card.faces[0]
+    modes = [m for m in ArtMode if m is not ArtMode.ART_BOX or face.supports_classic_frame]
+    preferred = card.custom.mode if card.custom else state.custom_mode
     mode = ArtMode(
         st.radio(
             "Proxy style",
             [m.value for m in modes],
-            index=modes.index(current.mode),
+            index=modes.index(preferred) if preferred in modes else 0,
             captions=[ART_MODE_CAPTIONS[m] for m in modes],
+            horizontal=True,
             key=f"cmode_{uid}",
         )
     )
+    if not face.supports_classic_frame:
+        st.caption("This frame places its art differently, so Classic frame is off. Borderless works for every card.")
+    blend = True
+    box = FULL_CARD
+    if mode is ArtMode.ART_BOX:
+        box = art_box_controls(uid, card)
+        blend = st.toggle(
+            "Blend edges",
+            value=card.custom.blend if card.custom else True,
+            key=f"cblend_{uid}",
+            help="Softens the picture's edges and corners so it melts into the frame.",
+        )
 
-    controls, preview = st.columns([3, 2], gap="medium")
-    with controls:
-        zoom = st.slider("Zoom", *CUSTOM_ZOOM_RANGE, value=current.zoom, step=0.05, key=f"czoom_{uid}")
-        pan_x = st.slider("Move left / right", -100, 100, value=round(current.pan_x * 100), key=f"cpanx_{uid}")
-        pan_y = st.slider("Move up / down", -100, 100, value=round(current.pan_y * 100), key=f"cpany_{uid}")
-        box = None
-        if mode is not ArtMode.FULL_ART:
-            box = art_box_controls(uid, mode, current, card.is_token)
-    draft = CustomArt(image, mode, zoom, pan_x / 100, pan_y / 100, box)
-    with preview:
-        st.image(custom_preview(card.faces[0].preview_url, draft.key, draft), width=280)
+    probe = CustomArt(image, mode)
+    previous = card.custom if card.custom and card.custom.digest == probe.digest and card.custom.mode is mode else None
+    ratio = (box[2] - box[0]) * CARD_W_MM / ((box[3] - box[1]) * CARD_H_MM)
+    auto = auto_crop(probe.digest, image, round(ratio, 3))
+    start = Crop(previous.zoom, previous.pan_x, previous.pan_y) if previous else auto
+
+    naming = Naming(card.name, card.proxy_name) if card.proxy_name else None
+    art_box = box if mode is ArtMode.ART_BOX else None
+    editor_key = f"crop_{uid}_{probe.digest}_{mode.name}_{'_'.join(f'{v:.3f}' for v in box)}"
+    crop = committed_crop(editor_key, start)
+    draft = CustomArt(image, mode, crop.zoom, crop.pan_x, crop.pan_y, art_box, blend)
+    result = card_preview(preview_key(face, draft, naming), face, draft, naming, DIALOG_SIZE)
+    layer_key = f"{face.print_url}|{mode.name}|{card.proxy_name}|{art_box}"
+    crop = crop_editor(
+        key=editor_key,
+        image=source_preview(probe.digest, image),
+        layer=live_layers(layer_key, face, mode, naming, art_box),
+        box=box,
+        start=start,
+        auto=auto,
+        result=data_uri(result),
+        result_for=crop.key,
+    )
+    draft = CustomArt(image, mode, crop.zoom, crop.pan_x, crop.pan_y, art_box, blend)
 
     apply_col, remove_col = st.columns(2)
     copies = "copy" if restyle == 1 else "copies"
@@ -383,9 +456,10 @@ def custom_panel(state: AppState, deck: list[DeckCard], card: DeckCard, restyle:
         st.rerun()
 
 
-def art_box_controls(uid: str, mode: ArtMode, current: CustomArt, is_token: bool) -> tuple[float, float, float, float]:
+def art_box_controls(uid: str, card: DeckCard) -> tuple[float, float, float, float]:
     """Optional fine-tuning of where the illustration sits on the frame."""
-    box = current.box if current.box and current.mode is mode else default_art_box(mode, is_token)
+    current = card.custom.box if card.custom and card.custom.box else None
+    box = current or default_art_box(card.is_token)
     with st.expander("Fine-tune art box"):
         st.caption("For showcase, retro or token frames whose illustration sits a little elsewhere.")
         top, bottom = st.slider(
@@ -394,18 +468,13 @@ def art_box_controls(uid: str, mode: ArtMode, current: CustomArt, is_token: bool
             100.0,
             value=(round(box[1] * 100, 1), round(box[3] * 100, 1)),
             step=0.5,
-            key=f"cbox_{uid}_{mode.name}",
+            key=f"cbox_{uid}",
         )
         side = st.slider(
-            "Side inset (% of card width)",
-            0.0,
-            20.0,
-            value=round(box[0] * 100, 1),
-            step=0.5,
-            key=f"cside_{uid}_{mode.name}",
+            "Side inset (% of card width)", 0.0, 20.0, value=round(box[0] * 100, 1), step=0.5, key=f"cside_{uid}"
         )
-    bottom = max(bottom, top + 5)  # keep a usable area even if both handles meet
-    return side / 100, top / 100, 1 - side / 100, min(bottom, 100.0) / 100
+    bottom = min(100.0, max(bottom, top + 5))  # keep a usable area even if both handles meet
+    return side / 100, top / 100, 1 - side / 100, bottom / 100
 
 
 # --------------------------------------------------------------------------- #

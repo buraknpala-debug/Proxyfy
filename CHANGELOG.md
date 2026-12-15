@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.2 (December 2026)
+
+### New
+* **Borderless self-proxies.** New default style for custom images: your picture fills
+  the card edge to edge and the card's text is drawn on top from Scryfall data, on
+  frosted glass panels with a rim in the card's colour. Real mana symbols (Mana font),
+  bold loyalty/chapter prefixes, italic reminder text, auto-shrinking rules text.
+  Works for every card type, including planeswalkers, sagas, battles, split,
+  adventure and double-faced cards and tokens.
+* **Proxy names.** Give any card (tokens too) its own title; the real name appears
+  below it in brackets. Works with Scryfall images, custom art and every style.
+* **Live crop editor.** Drag to move, scroll/pinch/buttons to zoom, all in the
+  browser without waiting for the server. Starts from an automatic crop that keeps the
+  subject in view; "Auto" goes back to it. Shows the exact finished card when idle.
+* **Blend edges** for the classic frame: soft edges and rounded corners into the frame.
+* Sharper previews in the dialog (750 px instead of 488 px).
+
+### Changed
+* "Extended art box" removed: the borderless style replaces it. "Art box" is now
+  "Classic frame" and only offered where the frame has the standard art box.
+* Zoom/move sliders replaced by the crop editor.
+* Zip contains `app.py` and `proxyfy/` at the top level (no extra folder).
+
+### Code
+* New modules `cardframe.py` (drawn frames), `compose.py` (face composition),
+  `ui/cropper.py` + `ui/static/` (component). `FaceText` model, card text kept per
+  face from Scryfall (`layout`, `frame`, costs, rules text, stats).
+* Bundled OFL fonts: Cinzel, Crimson Pro, Mana (see `proxyfy/assets/fonts/NOTICE.md`).
+* 20 new tests (`tests/test_v22.py`), 85 in total; ruff clean.
+
 ## 2.1 (December 2026)
 
 ### New

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from .config import ArtMode
@@ -22,6 +22,12 @@ GROUP_ORDER: tuple[str, ...] = (
     "Lands",
     "Basic Lands",
     "Tokens",
+)
+
+
+SIDEWAYS_LAYOUTS = frozenset({"split", "battle", "planar"})
+CLASSIC_FRAME_LAYOUTS = frozenset(
+    {"normal", "token", "adventure", "modal_dfc", "transform", "double_faced_token", "mutate"}
 )
 
 
@@ -64,12 +70,66 @@ class DeckEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class FaceText:
+    """The printed text of one card face, used to draw proxy frames."""
+
+    name: str
+    mana_cost: str = ""
+    type_line: str = ""
+    oracle_text: str = ""
+    power: str = ""
+    toughness: str = ""
+    loyalty: str = ""
+    defense: str = ""
+
+    @property
+    def stats(self) -> str:
+        """Bottom-right value: power/toughness, loyalty or defense."""
+        if self.power or self.toughness:
+            return f"{self.power}/{self.toughness}"
+        return self.loyalty or self.defense
+
+    @classmethod
+    def from_scryfall(cls, data: dict[str, Any]) -> FaceText:
+        return cls(**{f.name: str(data.get(f.name) or "") for f in fields(cls)})
+
+
+@dataclass(frozen=True, slots=True)
 class CardFace:
     """One printable face. ``preview_url`` is a small JPG for the browser,
-    ``print_url`` the full-resolution PNG used for output."""
+    ``print_url`` the full-resolution PNG used for output.
+
+    ``texts`` holds every text block printed on this image: one for normal
+    cards, two for split, adventure and flip cards (which share one image).
+    ``layout`` and ``frame`` are Scryfall's values (e.g. "split", "2015")."""
 
     preview_url: str
     print_url: str
+    texts: tuple[FaceText, ...] = ()
+    layout: str = "normal"
+    frame: str = "2015"
+
+    @property
+    def supports_classic_frame(self) -> bool:
+        """Whether the illustration sits in the standard art box, so an upload
+        can replace it inside the printed frame. Planeswalkers, sagas, split
+        cards, battles and similar frames place their art elsewhere."""
+        type_line = self.texts[0].type_line.lower() if self.texts else ""
+        return self.layout in CLASSIC_FRAME_LAYOUTS and "planeswalker" not in type_line
+
+    @property
+    def title(self) -> str:
+        """The card's name as printed: both halves for split cards."""
+        if not self.texts:
+            return ""
+        if self.layout == "split":
+            return " // ".join(t.name for t in self.texts)
+        return self.texts[0].name
+
+    @property
+    def is_sideways(self) -> bool:
+        """Printed rotated on the portrait image, so its title isn't at the top."""
+        return self.layout in SIDEWAYS_LAYOUTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,11 +141,12 @@ class CustomArt:
     window left/right and up/down inside the picture."""
 
     image: bytes = field(repr=False, compare=False)
-    mode: ArtMode = ArtMode.ART_BOX
+    mode: ArtMode = ArtMode.BORDERLESS
     zoom: float = 1.0
     pan_x: float = 0.0
     pan_y: float = 0.0
     box: tuple[float, float, float, float] | None = None  # art area (l, t, r, b) as card fractions
+    blend: bool = True  # classic frame: soft edges and corners into the printed frame
     digest: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
@@ -95,11 +156,13 @@ class CustomArt:
     def key(self) -> str:
         """Identifies the rendered result: same key, same pixels."""
         box = ",".join(f"{v:.3f}" for v in self.box) if self.box else "-"
-        return f"{self.digest}|{self.mode.name}|{self.zoom:.3f}|{self.pan_x:.3f}|{self.pan_y:.3f}|{box}"
+        crop = f"{self.zoom:.3f}|{self.pan_x:.3f}|{self.pan_y:.3f}"
+        return f"{self.digest}|{self.mode.name}|{crop}|{box}|{int(self.blend)}"
 
     @property
     def needs_frame(self) -> bool:
-        return self.mode is not ArtMode.FULL_ART
+        """Whether the original card image is needed (classic frame only)."""
+        return self.mode is ArtMode.ART_BOX
 
 
 @dataclass(slots=True)
@@ -114,6 +177,7 @@ class DeckCard:
     collector_number: str = ""
     uid: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
     custom: CustomArt | None = None
+    proxy_name: str = ""  # own title; the real name is printed below it in brackets
     oracle_id: str = ""
     token_ids: tuple[str, ...] = ()  # Scryfall ids of the tokens this card can create
 
@@ -211,15 +275,22 @@ def faces_from_scryfall(data: dict[str, Any]) -> tuple[CardFace, ...]:
     """Extract printable faces. Single-image cards (incl. split/adventure) have
     top-level ``image_uris``; transform/MDFC cards have one per face."""
 
-    def face(uris: dict[str, str] | None) -> CardFace | None:
+    layout = str(data.get("layout") or "normal")
+    frame = str(data.get("frame") or "2015")
+
+    def face(uris: dict[str, str] | None, texts: tuple[FaceText, ...]) -> CardFace | None:
         if not uris:
             return None
         print_url = uris.get("png") or uris.get("large") or uris.get("normal")
         preview_url = uris.get("normal") or uris.get("large") or print_url
-        return CardFace(preview_url, print_url) if print_url and preview_url else None
+        if not (print_url and preview_url):
+            return None
+        return CardFace(preview_url, print_url, texts, layout, frame)
 
+    card_faces = data.get("card_faces") or []
     if data.get("image_uris"):
-        single = face(data["image_uris"])
+        texts = tuple(FaceText.from_scryfall(f) for f in card_faces) or (FaceText.from_scryfall(data),)
+        single = face(data["image_uris"], texts)
         return (single,) if single else ()
-    faces = (face(f.get("image_uris")) for f in data.get("card_faces", []))
+    faces = (face(f.get("image_uris"), (FaceText.from_scryfall(f),)) for f in card_faces)
     return tuple(f for f in faces if f)

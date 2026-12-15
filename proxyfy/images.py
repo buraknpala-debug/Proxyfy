@@ -7,17 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 
 import requests
-from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageDraw, ImageFilter, ImageOps, UnidentifiedImageError
 
-from .config import (
-    ART_BOXES,
-    CARD_CORNER_RATIO,
-    CARD_H_MM,
-    CARD_W_MM,
-    CUSTOM_FULL_ART_PX,
-    CUSTOM_MAX_SOURCE_PX,
-    CornerStyle,
-)
+from .config import ART_BOX, CARD_CORNER_RATIO, CUSTOM_MAX_SOURCE_PX, CornerStyle
 from .models import CustomArt
 from .scryfall import TIMEOUT, http_session
 
@@ -135,29 +127,57 @@ def crop_to_ratio(img: Image.Image, ratio: float, zoom: float, pan_x: float, pan
     return img.crop(tuple(round(v) for v in box))
 
 
-def apply_custom_art(
-    custom: CustomArt, base: Image.Image | None = None, size: tuple[int, int] | None = None
-) -> Image.Image:
-    """Render a card with the user's image (RGBA).
+def fit_art(custom: CustomArt, size: tuple[int, int]) -> Image.Image:
+    """The upload cropped (zoom and position applied) and scaled to ``size``."""
+    art = crop_to_ratio(decode(custom.image), size[0] / size[1], custom.zoom, custom.pan_x, custom.pan_y)
+    return art.resize(size, Image.Resampling.LANCZOS)
 
-    * Full art: the picture, cropped to card ratio, is the whole card.
-    * Art box modes: the picture replaces the illustration of ``base`` (the card
-      image), keeping frame, text and the transparent rounded corners."""
-    src = decode(custom.image)
-    if not custom.needs_frame:
-        size = size or CUSTOM_FULL_ART_PX
-        art = crop_to_ratio(src, CARD_W_MM / CARD_H_MM, custom.zoom, custom.pan_x, custom.pan_y)
-        return art.resize(size, Image.Resampling.LANCZOS)
 
-    if base is None:
-        raise ValueError("art box modes need the card image")
-    card = base.convert("RGBA")
-    if size and card.size != size:
-        card = card.resize(size, Image.Resampling.LANCZOS)
-    w, h = card.size
-    left, top, right, bottom = custom.box or ART_BOXES[custom.mode]
+def suggest_crop(image: bytes, ratio: float) -> tuple[float, float]:
+    """A starting position ``(pan_x, pan_y)`` at zoom 1 that keeps the busiest
+    part of the picture (most edges: faces, figures, objects) in the window,
+    instead of blindly centring it."""
+    img = decode(image).convert("L")
+    img.thumbnail((256, 256))
+    w, h = img.size
+    edges = img.filter(ImageFilter.FIND_EDGES).filter(ImageFilter.BoxBlur(2))
+    if w / h > ratio:  # window slides horizontally
+        cw = round(h * ratio)
+        profile = list(edges.resize((w, 1), Image.Resampling.BOX).tobytes())  # mean edge strength per column
+        free = w - cw
+    else:  # vertically
+        ch = round(w / ratio)
+        profile = list(edges.resize((1, h), Image.Resampling.BOX).tobytes())  # per row
+        cw, free = ch, h - ch
+    if free <= 1:
+        return 0.0, 0.0
+    best = max(range(free + 1), key=lambda start: sum(profile[start : start + cw]))
+    pan = 2 * best / free - 1
+    # pull a little towards the centre: a centred crop is rarely wrong
+    pan = round(pan * 0.8, 3)
+    return (pan, 0.0) if w / h > ratio else (0.0, pan)
+
+
+def _soft_mask(size: tuple[int, int]) -> Image.Image:
+    """Rounded window whose edges fade out over ~3% of its width."""
+    w, h = size
+    feather = max(2, round(min(w, h) * 0.03))
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (feather, feather, w - 1 - feather, h - 1 - feather), radius=round(w * 0.04), fill=255
+    )
+    return mask.filter(ImageFilter.GaussianBlur(feather / 1.6))
+
+
+def paste_into_art_box(custom: CustomArt, card: Image.Image) -> Image.Image:
+    """Classic frame: the upload replaces the illustration of ``card`` (RGBA),
+    keeping frame, text and the transparent rounded corners. With ``blend``
+    the picture's edges and corners fade softly into the printed frame."""
+    out = card.convert("RGBA")
+    w, h = out.size
+    left, top, right, bottom = custom.box or ART_BOX
     box = (round(left * w), round(top * h), round(right * w), round(bottom * h))
-    box_w, box_h = box[2] - box[0], box[3] - box[1]
-    art = crop_to_ratio(src, box_w / box_h, custom.zoom, custom.pan_x, custom.pan_y)
-    card.paste(art.resize((box_w, box_h), Image.Resampling.LANCZOS), box[:2])
-    return card
+    size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
+    art = fit_art(custom, size)
+    out.paste(art, box[:2], _soft_mask(size) if custom.blend else None)
+    return out
