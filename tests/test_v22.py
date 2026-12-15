@@ -24,7 +24,7 @@ from proxyfy.compose import compose_face
 from proxyfy.config import ArtMode, CornerStyle
 from proxyfy.images import normalise_upload, suggest_crop
 from proxyfy.layout import compute_layout
-from proxyfy.models import CardFace, CustomArt, DeckCard, FaceText, Printing, faces_from_scryfall
+from proxyfy.models import CardFace, CustomArt, DeckCard, FaceText, Printing, faces_from_scryfall, same_print
 from proxyfy.render import PrintJob, placements, render_pdf
 from proxyfy.ui.cropper import Crop
 from proxyfy.ui.state import apply_print, set_proxy_name
@@ -196,3 +196,12 @@ def test_crop_state_is_validated():
     assert Crop.from_state({"zoom": "x"}, fallback) is fallback
     assert Crop.from_state(None, fallback) is fallback
     assert Crop(1, 0, 0).key == "1.000|0.000|0.000"
+
+
+def test_same_print_works_with_objects_from_an_older_version():
+    class OldFace:  # v2.1 CardFace: no texts, layout or frame
+        def __init__(self, url: str) -> None:
+            self.print_url = url
+
+    assert same_print([OldFace("u")], [CardFace("p", "u", (BOLT,))])
+    assert not same_print([OldFace("u")], [CardFace("p", "v")])

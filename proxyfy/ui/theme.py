@@ -80,6 +80,11 @@ header[data-testid="stHeader"] {{ background: transparent; }}
 .pfx-logo::before {{ color: var(--cyan); transform: translate(-2px, 0); clip-path: inset(0 0 62% 0); opacity: .75; animation: pfx-glitch 4.5s infinite steps(1); }}
 .pfx-logo::after  {{ color: var(--magenta); transform: translate(2px, 0); clip-path: inset(58% 0 0 0); opacity: .75; animation: pfx-glitch 3.7s infinite reverse steps(1); }}
 @keyframes pfx-glitch {{ 0%, 92%, 100% {{ transform: translate(0); opacity: 0; }} 93% {{ transform: translate(-3px, 1px); opacity: .8; }} 96% {{ transform: translate(3px, -1px); opacity: .8; }} }}
+.pfx-brand {{ display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }}
+.pfx-version {{
+  margin-bottom: .55em; padding: 3px 10px; font-size: clamp(.9rem, 2.4vw, 1.15rem); font-weight: 700; letter-spacing: .12em;
+  color: var(--ink); background: var(--cyan); box-shadow: 0 0 14px rgba(0,229,255,.45); clip-path: var(--notch-sm);
+}}
 .pfx-tagline {{ color: var(--muted); font-size: 1rem; margin-top: 6px; }}
 .pfx-tagline b {{ color: var(--text); font-weight: 600; }}
 .pfx-pips {{ position: absolute; right: 0; top: 14px; display: flex; gap: 8px; }}

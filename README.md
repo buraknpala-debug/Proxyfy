@@ -1,4 +1,4 @@
-# Proxyfy 2.2
+# Proxyfy 2.2.1
 
 Print-ready Magic: The Gathering proxies from a decklist. Streamlit app.
 

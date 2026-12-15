@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 
 import streamlit as st
 
-from ..config import PREVIEW_COLUMNS_DEFAULT, PRINTS_PAGE_SIZE, ArtMode
-from ..models import CustomArt, DeckCard, Printing
+from ..config import APP_VERSION, PREVIEW_COLUMNS_DEFAULT, PRINTS_PAGE_SIZE, ArtMode
+from ..models import CardFace, CustomArt, DeckCard, Printing, same_print
 from ..render import RenderResult
 from ..scryfall import SearchPrefs
 
 
 @dataclass
 class AppState:
+    version: str = APP_VERSION  # state from another version is discarded, see app_state()
     deck: list[DeckCard] | None = None
     not_found: list[str] = field(default_factory=list)
     loaded_prefs: SearchPrefs | None = None
@@ -29,17 +31,28 @@ class AppState:
     uploads: dict[str, tuple[str, bytes]] = field(default_factory=dict)  # uid -> (file id, normalised image)
 
 
+LAST_DECKLIST = "last_loaded_decklist"  # plain session key: survives app updates
+
+
 def app_state() -> AppState:
-    if "app" not in st.session_state:
-        st.session_state.app = AppState()
-    return st.session_state.app
+    """The session's state. After an update the browser session survives, but its
+    objects were made by the old code and may lack new fields; such state is
+    replaced (the decklist text is a widget value and is kept)."""
+    state = st.session_state.get("app")
+    if not isinstance(state, AppState) or getattr(state, "version", None) != APP_VERSION:
+        if state is not None:
+            st.session_state.upgraded_from = getattr(state, "version", "older")
+            if not st.session_state.get("decklist") and st.session_state.get(LAST_DECKLIST):
+                st.session_state.decklist = st.session_state[LAST_DECKLIST]
+        state = st.session_state.app = AppState()
+    return state
 
 
 def find_card(deck: list[DeckCard], uid: str) -> DeckCard | None:
     return next((c for c in deck if c.uid == uid), None)
 
 
-def _twin(deck: list[DeckCard], card: DeckCard, faces: object, custom: CustomArt | None) -> DeckCard | None:
+def _twin(deck: list[DeckCard], card: DeckCard, faces: Sequence[CardFace], custom: CustomArt | None) -> DeckCard | None:
     """Another entry of the same card that would print identically."""
     return next(
         (
@@ -47,7 +60,7 @@ def _twin(deck: list[DeckCard], card: DeckCard, faces: object, custom: CustomArt
             for c in deck
             if c.uid != card.uid
             and c.name == card.name
-            and c.faces == faces
+            and same_print(c.faces, faces)
             and c.custom == custom
             and c.proxy_name == card.proxy_name
         ),

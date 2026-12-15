@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from html import escape
 
-from ..config import APP_AUTHOR, APP_NAME, CARD_H_MM, CARD_W_MM, GuideStyle
+from ..config import APP_AUTHOR, APP_NAME, APP_VERSION, CARD_H_MM, CARD_W_MM, GuideStyle
 from ..layout import SheetLayout
 from ..models import CardFace
 from ..render import CutGuides
@@ -17,7 +17,10 @@ def hero() -> str:
     return f"""
 <div class="pfx-hero" id="pfx-top">
   <div class="pfx-kicker">// Proxy Forge · by {escape(APP_AUTHOR)}</div>
-  <div class="pfx-logo" data-text="{APP_NAME.upper()}">{APP_NAME.upper()}</div>
+  <div class="pfx-brand">
+    <div class="pfx-logo" data-text="{APP_NAME.upper()}">{APP_NAME.upper()}</div>
+    <span class="pfx-version" title="Installed version">v{escape(APP_VERSION)}</span>
+  </div>
   <div class="pfx-tagline">Paste a decklist, pick your art, get <b>print-ready proxies</b> in lossless quality.</div>
   <div class="pfx-pips" aria-hidden="true">{pips}</div>
 </div>"""

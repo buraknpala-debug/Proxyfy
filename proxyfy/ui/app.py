@@ -11,6 +11,7 @@ from ..cardframe import Naming
 from ..config import (
     APP_AUTHOR,
     APP_NAME,
+    APP_VERSION,
     ART_BOX,
     ART_MODE_CAPTIONS,
     ART_STYLES,
@@ -40,7 +41,7 @@ from ..config import (
 from ..decklist import parse_decklist
 from ..images import normalise_upload
 from ..layout import compute_layout
-from ..models import GROUP_ORDER, CustomArt, DeckCard
+from ..models import GROUP_ORDER, CustomArt, DeckCard, same_print
 from ..render import CutGuides, PrintJob, render_jpg, render_pdf
 from ..scryfall import ScryfallError, SearchPrefs
 from ..tokens import needed_tokens, set_token_counts
@@ -61,6 +62,7 @@ from .services import (
     tile_preview,
 )
 from .state import (
+    LAST_DECKLIST,
     PROXY_NAME_MAX,
     AppState,
     app_state,
@@ -127,6 +129,7 @@ def decklist_section(state: AppState) -> None:
 
 def load_deck(state: AppState) -> None:
     text = st.session_state.get("decklist", "")
+    st.session_state[LAST_DECKLIST] = text
     entries = parse_decklist(text, cut_basic_lands=st.session_state.get("opt_cut_basics", False))
     if not entries:
         st.error("Paste a decklist first.")
@@ -322,7 +325,7 @@ def prints_panel(state: AppState, deck: list[DeckCard], card: DeckCard, restyle:
     with st.container(key=f"pgrid_{card.uid}"):
         for i, printing in enumerate(prints[: state.prints_shown]):
             with st.container(key=f"ptile_{card.uid}_{i}"):
-                is_current = printing.faces == current
+                is_current = same_print(printing.faces, current)
                 caption = f"{printing.set_code.upper()} #{printing.collector_number} · {printing.lang.upper()}"
                 html(ui.card_tile(printing.faces[0], printing.set_name, caption=caption, eager=i < 8))
                 if st.button(
@@ -649,12 +652,17 @@ def print_section(state: AppState, deck: list[DeckCard]) -> None:
 # Page
 # =========================================================================== #
 def main() -> None:
-    st.set_page_config(page_title=f"{APP_NAME} · MTG Proxy Forge", page_icon="⚡", layout="wide")
+    st.set_page_config(page_title=f"{APP_NAME} {APP_VERSION} · MTG Proxy Forge", page_icon="⚡", layout="wide")
     html(BASE_CSS)
     state = app_state()
 
     html(ui.hero())
     decklist_section(state)
+    if previous := st.session_state.pop("upgraded_from", None):
+        # the running session outlived an update: its cards came from the old code
+        st.toast(f"Proxyfy updated from {previous} to {APP_VERSION}.", icon="⚡")
+        if st.session_state.get("decklist", "").strip():
+            load_deck(state)
 
     deck = state.deck
     if deck is not None:
@@ -668,5 +676,8 @@ def main() -> None:
         elif state.tokens_open:
             token_dialog()
 
-    st.caption(f"{APP_NAME} by {APP_AUTHOR} · Card data and images © Scryfall / Wizards of the Coast. Not affiliated.")
+    st.caption(
+        f"{APP_NAME} {APP_VERSION} by {APP_AUTHOR} · "
+        "Card data and images © Scryfall / Wizards of the Coast. Not affiliated."
+    )
     html(ui.to_top_button())

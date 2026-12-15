@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.1 (December 2026)
+
+### Fixed
+* Change Art crashed with `AttributeError` after an update while the browser tab
+  stayed open: the session still held cards created by the previous version. State
+  from another version is now discarded and the deck is reloaded automatically
+  (custom images and proxy names of that session have to be set again).
+* Print comparison no longer depends on the exact data class, so old objects can't
+  crash it.
+
+### New
+* Version badge next to the logo (and in the tab title and footer), so you can see at
+  a glance which version is live after a deploy.
+
 ## 2.2 (December 2026)
 
 ### New

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
@@ -29,6 +30,12 @@ SIDEWAYS_LAYOUTS = frozenset({"split", "battle", "planar"})
 CLASSIC_FRAME_LAYOUTS = frozenset(
     {"normal", "token", "adventure", "modal_dfc", "transform", "double_faced_token", "mutate"}
 )
+
+
+def same_print(a: Sequence[CardFace], b: Sequence[CardFace]) -> bool:
+    """Whether two face tuples show the same print. Compares image URLs only, so
+    it stays correct for objects created by an older version of the app."""
+    return [f.print_url for f in a] == [f.print_url for f in b]
 
 
 def card_group(type_line: str) -> str:

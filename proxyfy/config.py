@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Final
 
 APP_NAME: Final = "Proxyfy"
-APP_VERSION: Final = "2.2"
+APP_VERSION: Final = "2.2.1"
 APP_AUTHOR: Final = "Nefpo"
 
 # --------------------------------------------------------------------------- #
