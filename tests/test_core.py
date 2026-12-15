@@ -9,7 +9,7 @@ from proxyfy.config import CARD_H_MM, CARD_W_MM, PAPER_FORMATS, CornerStyle, Pdf
 from proxyfy.decklist import parse_decklist
 from proxyfy.layout import compute_layout
 from proxyfy.models import CardFace, DeckCard, card_group
-from proxyfy.render import PrintJob, render_jpg, render_pdf
+from proxyfy.render import CutGuides, PrintJob, render_jpg, render_pdf
 from proxyfy.scryfall import SearchPrefs, build_cascade
 
 
@@ -88,7 +88,7 @@ def _deck(n: int) -> list[DeckCard]:
 @pytest.mark.parametrize("quality", list(PdfQuality))
 def test_pdf_pages_and_dedupe(quality):
     layout = compute_layout(210, 297, 5, 0.25)
-    result = render_pdf(PrintJob(_deck(9), layout, CornerStyle.ROUNDED, True, quality), fetch=_fake_png)
+    result = render_pdf(PrintJob(_deck(9), layout, CornerStyle.ROUNDED, CutGuides(), quality), fetch=_fake_png)
     assert result.pages == 2 and result.placed == 18  # no trailing blank page
     assert result.data.count(b"/Subtype /Image") == 9  # each image embedded once
 
@@ -96,6 +96,6 @@ def test_pdf_pages_and_dedupe(quality):
 def test_jpg_sheet_size():
     paper = PAPER_FORMATS["DM Foto (15x20 cm)"]
     layout = compute_layout(paper.width_mm, paper.height_mm, paper.default_margin_mm, 0.25)
-    result = render_jpg(PrintJob(_deck(2), layout, CornerStyle.SHARP, True), fetch=_fake_png)
+    result = render_jpg(PrintJob(_deck(2), layout, CornerStyle.SHARP, CutGuides()), fetch=_fake_png)
     assert result.pages == 1 and result.mime == "image/jpeg"
     assert Image.open(BytesIO(result.data)).size == (1772, 2362)  # 150x200 mm at 300 DPI

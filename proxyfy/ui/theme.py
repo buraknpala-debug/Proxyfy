@@ -161,6 +161,8 @@ label p {{ letter-spacing: .04em; }}
   clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%); box-shadow: 0 0 10px rgba(252,238,10,.5);
 }}
 .pfx-faces {{ position: absolute; top: 7%; right: 6px; z-index: 2; padding: 1px 6px; font-size: .72rem; background: rgba(7,7,10,.85); color: var(--cyan); border: 1px solid var(--cyan); }}
+.pfx-badge {{ position: absolute; bottom: 5%; right: 6px; z-index: 2; padding: 1px 6px; font-size: .68rem; letter-spacing: .08em; text-transform: uppercase; background: rgba(7,7,10,.85); color: var(--magenta); border: 1px solid var(--magenta); }}
+.pfx-made-by {{ font-size: .72rem; color: var(--muted); text-align: center; margin: 2px 0 4px; line-height: 1.3; }}
 .pfx-name {{
   margin-top: 8px; font-size: .9rem; line-height: 1.3; color: var(--text); text-align: center;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 2.6em;

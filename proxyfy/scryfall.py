@@ -20,12 +20,13 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .config import APP_NAME, APP_VERSION, ART_STYLES, FANCY_QUERY
-from .models import DeckCard, DeckEntry, Printing, faces_from_scryfall
+from .models import DeckCard, DeckEntry, Printing, faces_from_scryfall, oracle_id_of, token_ids_from_scryfall
 
 API_ROOT = "https://api.scryfall.com"
 TIMEOUT = (5, 30)  # (connect, read) seconds
 MIN_REQUEST_INTERVAL = 0.1
 MAX_PAGES = 20  # hard stop: 20 x 175 cards
+COLLECTION_BATCH = 75  # Scryfall's limit per /cards/collection request
 CHUNK_SIZE = 15  # names per OR-query; keeps the query string well below URL limits
 HEADERS = {"User-Agent": f"{APP_NAME}/{APP_VERSION}", "Accept": "application/json"}
 
@@ -55,7 +56,7 @@ def http_session() -> requests.Session:
                 total=4,
                 backoff_factor=0.6,
                 status_forcelist=(429, 500, 502, 503, 504),
-                allowed_methods=frozenset({"GET"}),
+                allowed_methods=frozenset({"GET", "POST"}),  # our only POST is a read
                 respect_retry_after_header=True,
                 raise_on_status=False,
             )
@@ -88,6 +89,28 @@ def _get_json(url: str, params: dict[str, str] | None = None) -> dict[str, Any] 
     if not response.ok:
         raise ScryfallError(f"Scryfall answered HTTP {response.status_code}")
     return response.json()
+
+
+def _post_json(url: str, payload: dict[str, Any]) -> dict[str, Any]:
+    _throttle()
+    try:
+        response = http_session().post(url, json=payload, timeout=TIMEOUT)
+    except requests.RequestException as exc:
+        raise ScryfallError(f"Scryfall unreachable: {exc}") from exc
+    if not response.ok:
+        raise ScryfallError(f"Scryfall answered HTTP {response.status_code}")
+    return response.json()
+
+
+def fetch_by_ids(ids: Sequence[str]) -> list[dict[str, Any]]:
+    """Cards for Scryfall ids, in batches of 75. Unknown ids are skipped."""
+    unique = list(dict.fromkeys(ids))
+    cards: list[dict[str, Any]] = []
+    for start in range(0, len(unique), COLLECTION_BATCH):
+        batch = unique[start : start + COLLECTION_BATCH]
+        page = _post_json(f"{API_ROOT}/cards/collection", {"identifiers": [{"id": i} for i in batch]})
+        cards += page.get("data", [])
+    return cards
 
 
 def search_all(query: str) -> list[dict[str, Any]]:
@@ -232,6 +255,8 @@ def fetch_deck(
                 faces=faces,
                 set_code=str(data.get("set", "")).lower(),
                 collector_number=str(data.get("collector_number", "")),
+                oracle_id=oracle_id_of(data),
+                token_ids=token_ids_from_scryfall(data),
             )
         )
     found_keys = {e.key for e in entries if e.key in found}
@@ -240,9 +265,13 @@ def fetch_deck(
     return cards, not_found
 
 
-def fetch_prints(name: str, lang: str = "en") -> list[Printing]:
-    """All prints of a card (newest first) in English plus the preferred language."""
+def fetch_prints(name: str, lang: str = "en", oracle_id: str = "") -> list[Printing]:
+    """All prints of a card (newest first) in English plus the preferred language.
+
+    With ``oracle_id`` the search is exact; tokens need that, because many
+    different tokens share a name (a 1/1 and a 2/2 "Soldier")."""
     lang_filter = "lang:en" if lang == "en" else f"(lang:en OR lang:{lang})"
-    query = f'!"{name.replace(chr(34), "")}" include:extras {lang_filter}'
+    match = f"oracleid:{oracle_id}" if oracle_id else f'!"{name.replace(chr(34), "")}"'
+    query = f"{match} include:extras {lang_filter}"
     prints = (Printing.from_scryfall(c) for c in search(query, unique="prints", order="released", dir="desc"))
     return [p for p in prints if p]

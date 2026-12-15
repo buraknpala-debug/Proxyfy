@@ -16,6 +16,11 @@ from .config import CARD_H_MM, CARD_W_MM
 
 CUT_MARK_LEN_MM = 4.0
 CUT_MARK_OFFSET_MM = 1.0
+EDGE_MARKER_LEN_MM = 3.0  # how far an edge marker points in from the printable edge
+EDGE_MARKER_HALF_MM = 1.4  # half the width of its base
+
+Segment = tuple[float, float, float, float]
+Polygon = tuple[tuple[float, float], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +102,59 @@ class SheetLayout:
             for y in ys:
                 yield gx0 - CUT_MARK_OFFSET_MM, y, gx0 - CUT_MARK_OFFSET_MM - len_x, y
                 yield gx1 + CUT_MARK_OFFSET_MM, y, gx1 + CUT_MARK_OFFSET_MM + len_x, y
+
+    def guide_lines(self) -> Iterator[Segment]:
+        """Every cut line across the whole sheet, edge to edge.
+
+        Renderers draw these *before* the cards, so the cards cover them: what
+        stays visible are the lines in the border (reaching the paper edge) and
+        in the gaps between cards, never a line across the art."""
+        xs, ys = self.cut_lines()
+        for x in xs:
+            yield x, 0.0, x, self.paper_h
+        for y in ys:
+            yield 0.0, y, self.paper_w, y
+
+    def edge_markers(self) -> Iterator[Polygon]:
+        """Small triangles at the printable edge, pointing at each cut, so a line
+        is easy to find and line a ruler up with. Lines closer together than a
+        marker (both edges of a narrow gap) share one marker in their middle."""
+        xs, ys = self.cut_lines()
+        m = self.margin
+        depth_y = _marker_depth(self.origin_y - m)
+        depth_x = _marker_depth(self.origin_x - m)
+        half = EDGE_MARKER_HALF_MM
+        # The base is clipped to the printable area, so a marker next to a
+        # corner becomes a right triangle instead of leaving it.
+        lo_x, hi_x = m, self.paper_w - m
+        lo_y, hi_y = m, self.paper_h - m
+        if depth_y:
+            for x in _cluster(xs, 2 * half):
+                a, b = max(lo_x, x - half), min(hi_x, x + half)
+                yield (a, lo_y), (b, lo_y), (x, lo_y + depth_y)
+                yield (a, hi_y), (b, hi_y), (x, hi_y - depth_y)
+        if depth_x:
+            for y in _cluster(ys, 2 * half):
+                a, b = max(lo_y, y - half), min(hi_y, y + half)
+                yield (lo_x, a), (lo_x, b), (lo_x + depth_x, y)
+                yield (hi_x, a), (hi_x, b), (hi_x - depth_x, y)
+
+
+def _marker_depth(room: float) -> float:
+    """Marker length that leaves at least 0.5 mm to the grid, or 0 if it can't."""
+    usable = room - 0.5
+    return min(EDGE_MARKER_LEN_MM, usable) if usable >= 1.2 else 0.0
+
+
+def _cluster(values: list[float], distance: float) -> list[float]:
+    """Merge sorted positions closer than ``distance`` into their midpoint."""
+    groups: list[list[float]] = []
+    for v in values:
+        if groups and v - groups[-1][-1] < distance:
+            groups[-1].append(v)
+        else:
+            groups.append([v])
+    return [(g[0] + g[-1]) / 2 for g in groups]
 
 
 def _mark_length(room: float) -> float:

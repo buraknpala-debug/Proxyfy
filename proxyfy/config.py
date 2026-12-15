@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Final
 
 APP_NAME: Final = "Proxyfy"
-APP_VERSION: Final = "2.0"
+APP_VERSION: Final = "2.1"
 APP_AUTHOR: Final = "Nefpo"
 
 # --------------------------------------------------------------------------- #
@@ -91,6 +91,53 @@ DEFAULT_CUT: Final = "Guided Cut"
 class CornerStyle(str, Enum):
     SHARP = "Sharp"
     ROUNDED = "Rounded"
+
+
+class GuideStyle(str, Enum):
+    """How cut guides are printed. Guides are always drawn *under* the cards, so
+    they show in the border and in the gaps between cards but never on the art."""
+
+    OFF = "Off"
+    MARKS = "Crop marks"
+    FULL = "Full lines"
+
+
+GUIDE_CAPTIONS: Final[dict[GuideStyle, str]] = {
+    GuideStyle.OFF: "Clean sheet",
+    GuideStyle.MARKS: "Short marks in the border",
+    GuideStyle.FULL: "Every cut line runs to the paper edge",
+}
+GUIDE_WIDTH_RANGE: Final = (0.1, 1.0)  # mm
+GUIDE_WIDTH_DEFAULT: Final = 0.25
+GUIDE_COLOUR_DEFAULT: Final = "#000000"
+
+
+class ArtMode(str, Enum):
+    """Self-proxy styles for an uploaded image."""
+
+    ART_BOX = "Art box"
+    EXTENDED = "Extended art box"
+    FULL_ART = "Full art"
+
+
+ART_MODE_CAPTIONS: Final[dict[ArtMode, str]] = {
+    ArtMode.ART_BOX: "Keeps the card frame and text, replaces the illustration",
+    ArtMode.EXTENDED: "Like art box, but the image runs to the side borders",
+    ArtMode.FULL_ART: "Your image covers the whole card",
+}
+
+# Illustration area of the modern (M15) card frame as fractions of the card
+# image: (left, top, right, bottom). Measured on Scryfall's 745x1040 PNGs.
+ART_BOXES: Final[dict[ArtMode, tuple[float, float, float, float]]] = {
+    ArtMode.ART_BOX: (0.078, 0.113, 0.922, 0.557),
+    ArtMode.EXTENDED: (0.040, 0.113, 0.960, 0.557),
+}
+# Tokens have a smaller text box, so their illustration reaches further down.
+TOKEN_ART_BOTTOM: Final = 0.78
+CUSTOM_ZOOM_RANGE: Final = (1.0, 4.0)
+CUSTOM_MAX_SOURCE_PX: Final = 2400  # uploads are downscaled to this (plenty for 600 DPI)
+CUSTOM_FULL_ART_PX: Final = (1500, 2095)  # ~600 DPI at 63x88 mm
+UPLOAD_TYPES: Final = ("png", "jpg", "jpeg", "webp")
 
 
 class PdfQuality(str, Enum):

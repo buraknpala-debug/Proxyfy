@@ -17,13 +17,45 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from .config import CARD_H_MM, CARD_W_MM, JPG_DPI, JPG_QUALITY, CornerStyle, PdfQuality
-from .images import FetchFn, download, download_many, prepare_card
+from .config import (
+    CARD_H_MM,
+    CARD_W_MM,
+    GUIDE_COLOUR_DEFAULT,
+    GUIDE_WIDTH_DEFAULT,
+    JPG_DPI,
+    JPG_QUALITY,
+    CornerStyle,
+    GuideStyle,
+    PdfQuality,
+)
+from .images import FetchFn, apply_custom_art, decode, download, download_many, prepare_card
 from .layout import SheetLayout
-from .models import DeckCard
+from .models import CustomArt, DeckCard
 
 ProgressFn = Callable[[float, str], None]
-CUT_MARK_RGB = (0, 0, 0)
+
+
+@dataclass(frozen=True, slots=True)
+class CutGuides:
+    """Cut guide settings. Lines are drawn under the cards, so they are visible in
+    the border and the gaps between cards but never print over the art."""
+
+    style: GuideStyle = GuideStyle.FULL
+    edge_markers: bool = True
+    colour: str = GUIDE_COLOUR_DEFAULT  # "#rrggbb"
+    width_mm: float = GUIDE_WIDTH_DEFAULT
+
+    @property
+    def rgb(self) -> tuple[int, int, int]:
+        value = self.colour.lstrip("#")
+        try:
+            return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+        except ValueError:
+            return 0, 0, 0
+
+    @property
+    def active(self) -> bool:
+        return self.style is not GuideStyle.OFF
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,8 +63,19 @@ class PrintJob:
     cards: Sequence[DeckCard]
     layout: SheetLayout
     corners: CornerStyle
-    cut_marks: bool
+    guides: CutGuides = CutGuides()
     pdf_quality: PdfQuality = PdfQuality.LOSSLESS
+
+
+@dataclass(frozen=True, slots=True)
+class Placement:
+    """One card face on the sheet. ``key`` identifies the final pixels (so every
+    distinct image is prepared and embedded once), ``url`` is the Scryfall image
+    it needs (None for a full-art upload)."""
+
+    key: str
+    url: str | None
+    custom: CustomArt | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,20 +92,43 @@ class RenderResult:
         return len(self.data) / (1024 * 1024)
 
 
-def placement_order(cards: Iterable[DeckCard]) -> list[str]:
-    """Print URLs in sheet order: every copy of a card, all faces side by side."""
-    return [face.print_url for card in cards for _ in range(card.count) for face in card.faces]
+def placements(cards: Iterable[DeckCard]) -> list[Placement]:
+    """Placements in sheet order: every copy of a card, all faces side by side.
+    A custom image replaces the front face only."""
+    out: list[Placement] = []
+    for card in cards:
+        for _ in range(card.count):
+            for i, face in enumerate(card.faces):
+                custom = card.custom if i == 0 else None
+                if custom is None:
+                    out.append(Placement(face.print_url, face.print_url))
+                elif custom.needs_frame:
+                    out.append(Placement(f"custom:{custom.key}:{face.print_url}", face.print_url, custom))
+                else:
+                    out.append(Placement(f"custom:{custom.key}", None, custom))
+    return out
 
 
 def _load_images(
     job: PrintJob, fetch: FetchFn, report: ProgressFn
 ) -> tuple[list[str], dict[str, Image.Image], list[str]]:
-    order = placement_order(job.cards)
+    """Returns ``(keys in sheet order, prepared image per key, failed urls)``."""
+    order = placements(job.cards)
     raw, failed = download_many(
-        order, fetch, lambda done, total: report(0.8 * done / total, f"Downloading artwork {done}/{total}")
+        (p.url for p in order if p.url),
+        fetch,
+        lambda done, total: report(0.8 * done / total, f"Downloading artwork {done}/{total}"),
     )
-    images = {url: prepare_card(data, job.corners) for url, data in raw.items()}
-    return [u for u in order if u in images], images, failed
+    images: dict[str, Image.Image] = {}
+    for p in order:
+        if p.key in images or (p.url and p.url not in raw):
+            continue  # already prepared, or its download failed
+        card = decode(raw[p.url]) if p.url else None
+        if p.custom is not None:
+            card = apply_custom_art(p.custom, card)
+        assert card is not None  # a placement without url always carries full-art custom art
+        images[p.key] = prepare_card(card, job.corners)
+    return [p.key for p in order if p.key in images], images, failed
 
 
 def _stamp() -> str:
@@ -96,6 +162,7 @@ def render_pdf(job: PrintJob, fetch: FetchFn = download, on_progress: ProgressFn
     for page in range(pages):
         report(0.8 + 0.2 * page / max(1, pages), f"Composing page {page + 1}/{pages}")
         batch = order[page * layout.per_page : (page + 1) * layout.per_page]
+        _pdf_guides(pdf, job, before_cards=True)
         for i, url in enumerate(batch):
             slot = layout.slot(i)
             pdf.drawImage(
@@ -105,11 +172,7 @@ def render_pdf(job: PrintJob, fetch: FetchFn = download, on_progress: ProgressFn
                 width=CARD_W_MM * mm,
                 height=CARD_H_MM * mm,
             )
-        if job.cut_marks:
-            pdf.setStrokeColorRGB(*(c / 255 for c in CUT_MARK_RGB))
-            pdf.setLineWidth(0.3)
-            for x1, y1, x2, y2 in layout.cut_marks():
-                pdf.line(x1 * mm, (layout.paper_h - y1) * mm, x2 * mm, (layout.paper_h - y2) * mm)
+        _pdf_guides(pdf, job, before_cards=False)
         pdf.showPage()
 
     if pages:
@@ -123,6 +186,35 @@ def render_pdf(job: PrintJob, fetch: FetchFn = download, on_progress: ProgressFn
         placed=len(order),
         failed=failed,
     )
+
+
+def _pdf_guides(pdf: canvas.Canvas, job: PrintJob, *, before_cards: bool) -> None:
+    """Full lines go under the cards; crop marks and edge markers sit in the
+    border and are drawn on top."""
+    guides, layout = job.guides, job.layout
+    if not guides.active:
+        return
+    h = layout.paper_h
+    rgb = tuple(c / 255 for c in guides.rgb)
+    pdf.setStrokeColorRGB(*rgb)
+    pdf.setFillColorRGB(*rgb)
+    pdf.setLineWidth(guides.width_mm * mm)
+    if before_cards:
+        if guides.style is GuideStyle.FULL:
+            for x1, y1, x2, y2 in layout.guide_lines():
+                pdf.line(x1 * mm, (h - y1) * mm, x2 * mm, (h - y2) * mm)
+        return
+    if guides.style is GuideStyle.MARKS:
+        for x1, y1, x2, y2 in layout.cut_marks():
+            pdf.line(x1 * mm, (h - y1) * mm, x2 * mm, (h - y2) * mm)
+    if guides.edge_markers:
+        for poly in layout.edge_markers():
+            path = pdf.beginPath()
+            path.moveTo(poly[0][0] * mm, (h - poly[0][1]) * mm)
+            for x, y in poly[1:]:
+                path.lineTo(x * mm, (h - y) * mm)
+            path.close()
+            pdf.drawPath(path, stroke=0, fill=1)
 
 
 # --------------------------------------------------------------------------- #
@@ -140,21 +232,28 @@ def render_jpg(job: PrintJob, fetch: FetchFn = download, on_progress: ProgressFn
     card_px = (_px(CARD_W_MM), _px(CARD_H_MM))
     scaled = {url: img.resize(card_px, Image.Resampling.LANCZOS) for url, img in images.items()}
     page_px = (_px(layout.paper_w), _px(layout.paper_h))
-    mark_width = max(1, _px(0.15))
+    guides = job.guides
+    line_px = max(1, _px(guides.width_mm))
 
     sheets: list[bytes] = []
     pages = layout.pages_for(len(order))
     for page in range(pages):
         report(0.8 + 0.2 * page / max(1, pages), f"Composing sheet {page + 1}/{pages}")
         sheet = Image.new("RGB", page_px, (255, 255, 255))
+        draw = ImageDraw.Draw(sheet)
+        if guides.style is GuideStyle.FULL:  # under the cards
+            for x1, y1, x2, y2 in layout.guide_lines():
+                draw.line((_px(x1), _px(y1), _px(x2), _px(y2)), fill=guides.rgb, width=line_px)
         batch = order[page * layout.per_page : (page + 1) * layout.per_page]
         for i, url in enumerate(batch):
             slot = layout.slot(i)
             sheet.paste(scaled[url], (_px(slot.x), _px(slot.y)))
-        if job.cut_marks:
-            draw = ImageDraw.Draw(sheet)
+        if guides.style is GuideStyle.MARKS:
             for x1, y1, x2, y2 in layout.cut_marks():
-                draw.line((_px(x1), _px(y1), _px(x2), _px(y2)), fill=CUT_MARK_RGB, width=mark_width)
+                draw.line((_px(x1), _px(y1), _px(x2), _px(y2)), fill=guides.rgb, width=line_px)
+        if guides.active and guides.edge_markers:
+            for poly in layout.edge_markers():
+                draw.polygon([(_px(x), _px(y)) for x, y in poly], fill=guides.rgb)
         buf = BytesIO()
         sheet.save(buf, "JPEG", quality=JPG_QUALITY, subsampling=0, dpi=(JPG_DPI, JPG_DPI))
         sheets.append(buf.getvalue())

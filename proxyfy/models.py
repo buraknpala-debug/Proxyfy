@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any
+
+from .config import ArtMode
 
 # Display order of card groups in the preview (lands last, like a real decklist).
 GROUP_ORDER: tuple[str, ...] = (
@@ -18,6 +21,7 @@ GROUP_ORDER: tuple[str, ...] = (
     "Others",
     "Lands",
     "Basic Lands",
+    "Tokens",
 )
 
 
@@ -25,6 +29,8 @@ def card_group(type_line: str) -> str:
     """Map a Scryfall type line to its preview group. Single source of truth for
     both sorting and grouping."""
     main = type_line.split("—")[0].split("//")[0].lower()
+    if "token" in main or "emblem" in main:
+        return "Tokens"
     if "basic" in main and "land" in main:
         return "Basic Lands"
     if "land" in main:
@@ -66,6 +72,36 @@ class CardFace:
     print_url: str
 
 
+@dataclass(frozen=True, slots=True)
+class CustomArt:
+    """A user-uploaded image placed on a card (front face only).
+
+    ``image`` is the normalised upload (EXIF-rotated, RGB, downscaled JPEG).
+    ``zoom`` >= 1 crops tighter; ``pan_x``/``pan_y`` in -1..1 move the crop
+    window left/right and up/down inside the picture."""
+
+    image: bytes = field(repr=False, compare=False)
+    mode: ArtMode = ArtMode.ART_BOX
+    zoom: float = 1.0
+    pan_x: float = 0.0
+    pan_y: float = 0.0
+    box: tuple[float, float, float, float] | None = None  # art area (l, t, r, b) as card fractions
+    digest: str = field(init=False, default="")
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "digest", hashlib.sha1(self.image).hexdigest()[:16])
+
+    @property
+    def key(self) -> str:
+        """Identifies the rendered result: same key, same pixels."""
+        box = ",".join(f"{v:.3f}" for v in self.box) if self.box else "-"
+        return f"{self.digest}|{self.mode.name}|{self.zoom:.3f}|{self.pan_x:.3f}|{self.pan_y:.3f}|{box}"
+
+    @property
+    def needs_frame(self) -> bool:
+        return self.mode is not ArtMode.FULL_ART
+
+
 @dataclass(slots=True)
 class DeckCard:
     """A card in the working deck, with the print the user chose."""
@@ -77,10 +113,29 @@ class DeckCard:
     set_code: str = ""
     collector_number: str = ""
     uid: str = field(default_factory=lambda: uuid.uuid4().hex[:10])
+    custom: CustomArt | None = None
+    oracle_id: str = ""
+    token_ids: tuple[str, ...] = ()  # Scryfall ids of the tokens this card can create
+
+    @classmethod
+    def from_printing(cls, printing: Printing, count: int) -> DeckCard:
+        return cls(
+            name=printing.name,
+            count=count,
+            type_line=printing.type_line,
+            faces=printing.faces,
+            set_code=printing.set_code,
+            collector_number=printing.collector_number,
+            oracle_id=printing.oracle_id,
+        )
 
     @property
     def group(self) -> str:
         return card_group(self.type_line)
+
+    @property
+    def is_token(self) -> bool:
+        return self.group == "Tokens"
 
     @property
     def display_name(self) -> str:
@@ -91,7 +146,7 @@ class DeckCard:
         return f"{self.set_code.upper()} #{self.collector_number}" if self.set_code else ""
 
     def with_print(self, printing: Printing, count: int | None = None) -> DeckCard:
-        """Copy of this card showing another print (new uid)."""
+        """Copy of this card showing another print (new uid, custom image kept)."""
         return replace(
             self,
             faces=printing.faces,
@@ -114,6 +169,7 @@ class Printing:
     lang: str
     type_line: str
     faces: tuple[CardFace, ...]
+    oracle_id: str = ""
 
     @classmethod
     def from_scryfall(cls, data: dict[str, Any]) -> Printing | None:
@@ -129,7 +185,26 @@ class Printing:
             lang=str(data.get("lang", "en")),
             type_line=str(data.get("type_line", "")),
             faces=faces,
+            oracle_id=oracle_id_of(data),
         )
+
+
+def oracle_id_of(data: dict[str, Any]) -> str:
+    """Reversible cards keep their oracle id on the faces, not the card."""
+    if oid := data.get("oracle_id"):
+        return str(oid)
+    faces = data.get("card_faces") or [{}]
+    return str(faces[0].get("oracle_id", ""))
+
+
+def token_ids_from_scryfall(data: dict[str, Any]) -> tuple[str, ...]:
+    """Ids of the tokens (and emblems) a card can create, from ``all_parts``."""
+    own = data.get("id")
+    return tuple(
+        str(part["id"])
+        for part in data.get("all_parts", [])
+        if part.get("component") == "token" and part.get("id") and part.get("id") != own
+    )
 
 
 def faces_from_scryfall(data: dict[str, Any]) -> tuple[CardFace, ...]:
